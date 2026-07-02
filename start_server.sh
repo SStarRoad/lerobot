@@ -4,18 +4,32 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 PYTHON="${PYTHON:-./.venv/bin/python}"
-CHECKPOINT="${CHECKPOINT:-outputs/train/miniwalle_smolvla_dance_atomic_instruction_aligned_v2_chunk100/checkpoints/last/pretrained_model}"
-ROBOT_SCHEMA="${ROBOT_SCHEMA:-vla_wa/configs/robot_schema.yaml}"
+CHECKPOINTS_DIR="${CHECKPOINTS_DIR:-outputs/train/miniwalle_smolvla_experiment8_exp7_15d_isaac_visual_60_20_20_bs4_unfreeze_vlm_5epoch/checkpoints}"
+CHECKPOINT="${CHECKPOINT:-}"
 DEVICE="${DEVICE:-cuda}"
 HOST="${HOST:-0.0.0.0}"
-PORT="${PORT:-8782}"
+PORT="${PORT:-10002}"
 FPS="${FPS:-10}"
+ACTIONS_PER_CHUNK="${ACTIONS_PER_CHUNK:-0}"
+INFERENCE_LATENCY="${INFERENCE_LATENCY:-}"
+OBS_QUEUE_TIMEOUT="${OBS_QUEUE_TIMEOUT:-2}"
 
-exec "$PYTHON" \
-  vla_wa/scripts/serve_miniwalle_action_chunk.py \
-  --robot-schema "$ROBOT_SCHEMA" \
+ARGS=(
+  vla_wa/scripts/serve_smolvla_policy_server.py \
   --device "$DEVICE" \
   --host "$HOST" \
   --port "$PORT" \
   --fps "$FPS" \
-  --checkpoint "$CHECKPOINT"
+  --actions-per-chunk "$ACTIONS_PER_CHUNK" \
+  --obs-queue-timeout "$OBS_QUEUE_TIMEOUT"
+)
+if [[ -n "$INFERENCE_LATENCY" ]]; then
+  ARGS+=(--inference-latency "$INFERENCE_LATENCY")
+fi
+if [[ -n "$CHECKPOINT" ]]; then
+  ARGS+=(--checkpoint "$CHECKPOINT")
+else
+  ARGS+=(--checkpoints-dir "$CHECKPOINTS_DIR")
+fi
+
+exec "$PYTHON" "${ARGS[@]}"
