@@ -77,6 +77,18 @@ class SmolVLAConfig(PreTrainedConfig):
     optimizer_weight_decay: float = 1e-10
     optimizer_grad_clip_norm: float = 10
 
+    # Optional action smoothness objective for MiniWalle fine-tuning. A weight
+    # of 0.0 keeps the original SmolVLA training objective unchanged.
+    action_velocity_loss_weight: float = 0.0
+    action_velocity_huber_delta: float = 1.0
+    action_denorm_velocity_cap_loss_weight: float = 0.0
+    action_denorm_velocity_cap_max_speed_scale: float = 1.0
+    action_denorm_acceleration_loss_weight: float = 0.0
+    action_denorm_acceleration_huber_delta: float = 1.0
+    action_denorm_mean: list[float] | None = None
+    action_denorm_std: list[float] | None = None
+    action_denorm_max_delta: list[float] | None = None
+
     scheduler_warmup_steps: int = 1_000
     scheduler_decay_steps: int = 30_000
     scheduler_decay_lr: float = 2.5e-6

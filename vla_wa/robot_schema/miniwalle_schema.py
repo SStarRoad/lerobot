@@ -85,7 +85,8 @@ STATE_PROFILES: dict[str, tuple[str, ...]] = {
 ACTION_PROFILES: dict[str, tuple[str, ...]] = {
     # Main Stage-1 expressive motion profile: model outputs target joint state.
     "upper_body_v1": JOINT_ORDER,
-    # Optional profile for future chassis-aware motions; keep out of default training.
+    # Mixed command profile: joint dimensions are absolute target angles, chassis
+    # dimensions are velocity commands.
     "body_chassis_v1": JOINT_ORDER + CHASSIS_ORDER,
 }
 

@@ -1,0 +1,77 @@
+experiment:
+  id: MG-E009
+  name: MG-E009_smolvla_walle-retarget-v001_baseline
+  track: MG
+  parent: null
+  hypothesis: >-
+    A text-conditioned SmolVLA baseline can learn useful MiniWalle motion generation from the
+    full retarget dataset when the previous action is used as the current-state proxy.
+
+run:
+  id: MG-E009-R01-s1000
+  seed: 1000
+  output_dir: /data/workspace/kirby/experiments/miniwalle-vla/MG-E009/R01
+
+dataset:
+  release: walle-retarget-v001
+  root: /data/workspace/kirby/data/walle-retarget-dataset-full-v1-lerobot-v3
+  repo_id: kirby/walle-retarget-dataset-full-v1
+  split: train
+  state_proxy: previous_action
+  expected_action_names:
+    - left_eyebrow
+    - right_eyebrow
+    - left_eye
+    - right_eye
+    - head_pitch
+    - head_yaw
+    - neck
+    - left_shoulder_pitch
+    - right_shoulder_pitch
+    - left_shoulder_yaw
+    - right_shoulder_yaw
+    - linear_velocity
+    - angular_velocity
+
+policy:
+  type: smolvla
+  pretrained_path: /data/workspace/kirby/models/smolvla_base
+  vlm_path: /data/workspace/kirby/models/SmolVLM2-500M-Video-Instruct
+  image_key: observation.images.context
+  image_shape: [3, 256, 256]
+  image_source: constant_black
+  n_obs_steps: 1
+  chunk_size: 30
+  n_action_steps: 10
+  freeze_vision_encoder: true
+  train_expert_only: true
+  train_state_proj: true
+  load_vlm_weights: true
+
+train:
+  device: cuda
+  batch_size: 8
+  steps: 100000
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-10
+  warmup_steps: 1000
+  decay_learning_rate: 2.5e-6
+  grad_clip_norm: 10.0
+  num_workers: 4
+  log_every: 50
+  save_steps: [25000, 50000, 100000]
+
+tracking:
+  enabled: true
+  backend: wandb
+  project: miniwalle-motion-generation
+  group: MG-E009
+  name: MG-E009-R01-s1000
+  mode: online
+  tags:
+    - baseline
+    - smolvla
+    - walle-retarget-v001
+    - text-to-motion
+    - action13
+    - chunk30

@@ -275,7 +275,7 @@ class SmolVLAPolicy(PreTrainedPolicy):
 
     def _get_action_chunk(
         self, batch: dict[str, Tensor], noise: Tensor | None = None, **kwargs: Unpack[ActionSelectKwargs]
-    ) -> Tensor:
+    ) -> Tensor | tuple[Tensor, dict[str, Tensor]]:
         # TODO: Check if this for loop is needed.
         # Context: In fact, self.queues contains only ACTION field, and in inference, we don't have action in the batch
         # In the case of offline inference, we have the action in the batch
@@ -379,10 +379,90 @@ class SmolVLAPolicy(PreTrainedPolicy):
         actions = self.prepare_action(batch)
         actions_is_pad = batch.get("action_is_pad")
         loss_dict = {}
-        losses = self.model.forward(images, img_masks, lang_tokens, lang_masks, state, actions, noise, time)
+        velocity_loss_weight = float(getattr(self.config, "action_velocity_loss_weight", 0.0) or 0.0)
+        denorm_velocity_cap_loss_weight = float(
+            getattr(self.config, "action_denorm_velocity_cap_loss_weight", 0.0) or 0.0
+        )
+        denorm_acceleration_loss_weight = float(
+            getattr(self.config, "action_denorm_acceleration_loss_weight", 0.0) or 0.0
+        )
+        needs_pred_actions = (
+            velocity_loss_weight > 0
+            or denorm_velocity_cap_loss_weight > 0
+            or denorm_acceleration_loss_weight > 0
+        )
+        if needs_pred_actions:
+            losses, aux = self.model.forward(
+                images,
+                img_masks,
+                lang_tokens,
+                lang_masks,
+                state,
+                actions,
+                noise,
+                time,
+                return_aux=True,
+            )
+        else:
+            losses = self.model.forward(images, img_masks, lang_tokens, lang_masks, state, actions, noise, time)
+            aux = {}
         original_action_dim = self.config.action_feature.shape[0]
         losses = losses[:, :, :original_action_dim]
         loss_dict["losses_after_forward"] = losses.clone().mean().item()
+        velocity_losses = None
+        denorm_velocity_cap_losses = None
+        denorm_acceleration_losses = None
+        smoothness_weighted_total = losses.new_tensor(0.0)
+        if velocity_loss_weight > 0:
+            velocity_losses = action_velocity_huber_loss(
+                pred_actions=aux["pred_actions"][:, :, :original_action_dim],
+                target_actions=actions[:, :, :original_action_dim],
+                action_is_pad=actions_is_pad,
+                huber_delta=float(getattr(self.config, "action_velocity_huber_delta", 1.0) or 1.0),
+            )
+            loss_dict["action_velocity_loss"] = velocity_losses.mean().item()
+            loss_dict["action_velocity_loss_weight"] = velocity_loss_weight
+            loss_dict["action_velocity_weighted_loss"] = (velocity_losses.mean() * velocity_loss_weight).item()
+            smoothness_weighted_total = smoothness_weighted_total + velocity_losses.mean() * velocity_loss_weight
+
+        if denorm_velocity_cap_loss_weight > 0 or denorm_acceleration_loss_weight > 0:
+            pred_denorm_actions = denormalize_actions(
+                aux["pred_actions"][:, :, :original_action_dim],
+                mean=getattr(self.config, "action_denorm_mean", None),
+                std=getattr(self.config, "action_denorm_std", None),
+            )
+            if denorm_velocity_cap_loss_weight > 0:
+                denorm_velocity_cap_losses = action_denorm_velocity_cap_loss(
+                    pred_denorm_actions=pred_denorm_actions,
+                    action_is_pad=actions_is_pad,
+                    max_delta=getattr(self.config, "action_denorm_max_delta", None),
+                )
+                loss_dict["action_denorm_velocity_cap_loss"] = denorm_velocity_cap_losses.mean().item()
+                loss_dict["action_denorm_velocity_cap_loss_weight"] = denorm_velocity_cap_loss_weight
+                loss_dict["action_denorm_velocity_cap_weighted_loss"] = (
+                    denorm_velocity_cap_losses.mean() * denorm_velocity_cap_loss_weight
+                ).item()
+                smoothness_weighted_total = (
+                    smoothness_weighted_total
+                    + denorm_velocity_cap_losses.mean() * denorm_velocity_cap_loss_weight
+                )
+            if denorm_acceleration_loss_weight > 0:
+                denorm_acceleration_losses = action_denorm_acceleration_loss(
+                    pred_denorm_actions=pred_denorm_actions,
+                    action_is_pad=actions_is_pad,
+                    huber_delta=float(
+                        getattr(self.config, "action_denorm_acceleration_huber_delta", 1.0) or 1.0
+                    ),
+                )
+                loss_dict["action_denorm_acceleration_loss"] = denorm_acceleration_losses.mean().item()
+                loss_dict["action_denorm_acceleration_loss_weight"] = denorm_acceleration_loss_weight
+                loss_dict["action_denorm_acceleration_weighted_loss"] = (
+                    denorm_acceleration_losses.mean() * denorm_acceleration_loss_weight
+                ).item()
+                smoothness_weighted_total = (
+                    smoothness_weighted_total
+                    + denorm_acceleration_losses.mean() * denorm_acceleration_loss_weight
+                )
 
         if actions_is_pad is not None:
             in_episode_bound = ~actions_is_pad
@@ -400,6 +480,25 @@ class SmolVLAPolicy(PreTrainedPolicy):
             else:
                 num_valid = ((~actions_is_pad).sum(dim=1) * losses.shape[-1]).clamp_min(1)
                 per_sample_loss = losses.sum(dim=(1, 2)) / num_valid
+            loss_dict["bc_loss"] = per_sample_loss.mean().item()
+            if velocity_losses is not None:
+                per_sample_loss = per_sample_loss + velocity_loss_weight * velocity_losses
+            if denorm_velocity_cap_losses is not None:
+                per_sample_loss = (
+                    per_sample_loss + denorm_velocity_cap_loss_weight * denorm_velocity_cap_losses
+                )
+            if denorm_acceleration_losses is not None:
+                per_sample_loss = (
+                    per_sample_loss + denorm_acceleration_loss_weight * denorm_acceleration_losses
+                )
+            if needs_pred_actions:
+                loss_dict["smoothness_weighted_total"] = smoothness_weighted_total.item()
+                loss_dict["action_velocity_loss_ratio"] = (
+                    loss_dict.get("action_velocity_weighted_loss", 0.0) / max(abs(loss_dict["bc_loss"]), 1e-12)
+                )
+                loss_dict["smoothness_loss_ratio"] = (
+                    loss_dict["smoothness_weighted_total"] / max(abs(loss_dict["bc_loss"]), 1e-12)
+                )
             loss_dict["loss"] = per_sample_loss.mean().item()
             return per_sample_loss, loss_dict
         else:
@@ -409,6 +508,21 @@ class SmolVLAPolicy(PreTrainedPolicy):
             else:
                 num_valid = ((~actions_is_pad).sum() * losses.shape[-1]).clamp_min(1)
                 loss = losses.sum() / num_valid
+            loss_dict["bc_loss"] = loss.item()
+            if velocity_losses is not None:
+                loss = loss + velocity_loss_weight * velocity_losses.mean()
+            if denorm_velocity_cap_losses is not None:
+                loss = loss + denorm_velocity_cap_loss_weight * denorm_velocity_cap_losses.mean()
+            if denorm_acceleration_losses is not None:
+                loss = loss + denorm_acceleration_loss_weight * denorm_acceleration_losses.mean()
+            if needs_pred_actions:
+                loss_dict["smoothness_weighted_total"] = smoothness_weighted_total.item()
+                loss_dict["action_velocity_loss_ratio"] = (
+                    loss_dict.get("action_velocity_weighted_loss", 0.0) / max(abs(loss_dict["bc_loss"]), 1e-12)
+                )
+                loss_dict["smoothness_loss_ratio"] = (
+                    loss_dict["smoothness_weighted_total"] / max(abs(loss_dict["bc_loss"]), 1e-12)
+                )
             loss_dict["loss"] = loss.item()
             return loss, loss_dict
 
@@ -513,6 +627,112 @@ class SmolVLAPolicy(PreTrainedPolicy):
                 "Training SmolVLA from scratch using PEFT. This is unlikely to yield good results. "
                 "Set `load_vlm_weights=True` to fine-tune the existing policy."
             )
+
+
+def action_velocity_huber_loss(
+    *,
+    pred_actions: Tensor,
+    target_actions: Tensor,
+    action_is_pad: Tensor | None,
+    huber_delta: float,
+) -> Tensor:
+    """Return per-sample Huber loss between predicted and target action velocities."""
+    if pred_actions.shape[1] < 2:
+        return pred_actions.new_zeros(pred_actions.shape[0])
+
+    pred_velocity = pred_actions[:, 1:] - pred_actions[:, :-1]
+    target_velocity = target_actions[:, 1:] - target_actions[:, :-1]
+    velocity_error = pred_velocity - target_velocity
+    losses = F.huber_loss(
+        velocity_error,
+        torch.zeros_like(velocity_error),
+        reduction="none",
+        delta=max(float(huber_delta), 1e-6),
+    )
+
+    if action_is_pad is None:
+        return losses.mean(dim=(1, 2))
+
+    valid_pair = (~action_is_pad[:, 1:]) & (~action_is_pad[:, :-1])
+    losses = losses * valid_pair.unsqueeze(-1)
+    num_valid = (valid_pair.sum(dim=1) * losses.shape[-1]).clamp_min(1)
+    return losses.sum(dim=(1, 2)) / num_valid
+
+
+def denormalize_actions(
+    pred_actions: Tensor,
+    *,
+    mean: list[float] | None,
+    std: list[float] | None,
+) -> Tensor:
+    if mean is None or std is None:
+        raise ValueError("denorm smoothness loss requires action_denorm_mean and action_denorm_std")
+    if len(mean) < pred_actions.shape[-1] or len(std) < pred_actions.shape[-1]:
+        raise ValueError(
+            "action_denorm_mean/action_denorm_std must have at least "
+            f"{pred_actions.shape[-1]} values"
+        )
+    mean_tensor = pred_actions.new_tensor(mean[: pred_actions.shape[-1]])
+    std_tensor = pred_actions.new_tensor(std[: pred_actions.shape[-1]])
+    return pred_actions * std_tensor + mean_tensor
+
+
+def action_denorm_velocity_cap_loss(
+    *,
+    pred_denorm_actions: Tensor,
+    action_is_pad: Tensor | None,
+    max_delta: list[float] | None,
+) -> Tensor:
+    if pred_denorm_actions.shape[1] < 2:
+        return pred_denorm_actions.new_zeros(pred_denorm_actions.shape[0])
+    if max_delta is None:
+        raise ValueError("denorm velocity cap loss requires action_denorm_max_delta")
+    if len(max_delta) < pred_denorm_actions.shape[-1]:
+        raise ValueError(
+            f"action_denorm_max_delta must have at least {pred_denorm_actions.shape[-1]} values"
+        )
+
+    velocity = pred_denorm_actions[:, 1:] - pred_denorm_actions[:, :-1]
+    max_delta_tensor = pred_denorm_actions.new_tensor(max_delta[: pred_denorm_actions.shape[-1]])
+    losses = F.relu(velocity.abs() - max_delta_tensor).square()
+
+    if action_is_pad is None:
+        return losses.mean(dim=(1, 2))
+
+    valid_pair = (~action_is_pad[:, 1:]) & (~action_is_pad[:, :-1])
+    losses = losses * valid_pair.unsqueeze(-1)
+    num_valid = (valid_pair.sum(dim=1) * losses.shape[-1]).clamp_min(1)
+    return losses.sum(dim=(1, 2)) / num_valid
+
+
+def action_denorm_acceleration_loss(
+    *,
+    pred_denorm_actions: Tensor,
+    action_is_pad: Tensor | None,
+    huber_delta: float,
+) -> Tensor:
+    if pred_denorm_actions.shape[1] < 3:
+        return pred_denorm_actions.new_zeros(pred_denorm_actions.shape[0])
+
+    acceleration = (
+        pred_denorm_actions[:, 2:]
+        - 2 * pred_denorm_actions[:, 1:-1]
+        + pred_denorm_actions[:, :-2]
+    )
+    losses = F.huber_loss(
+        acceleration,
+        torch.zeros_like(acceleration),
+        reduction="none",
+        delta=max(float(huber_delta), 1e-6),
+    )
+
+    if action_is_pad is None:
+        return losses.mean(dim=(1, 2))
+
+    valid_triple = (~action_is_pad[:, 2:]) & (~action_is_pad[:, 1:-1]) & (~action_is_pad[:, :-2])
+    losses = losses * valid_triple.unsqueeze(-1)
+    num_valid = (valid_triple.sum(dim=1) * losses.shape[-1]).clamp_min(1)
+    return losses.sum(dim=(1, 2)) / num_valid
 
 
 def pad_tensor(tensor, max_len, pad_value=0):
@@ -772,7 +992,16 @@ class VLAFlowMatching(nn.Module):
         return embs, pad_masks, att_masks
 
     def forward(
-        self, images, img_masks, lang_tokens, lang_masks, state, actions, noise=None, time=None
+        self,
+        images,
+        img_masks,
+        lang_tokens,
+        lang_masks,
+        state,
+        actions,
+        noise=None,
+        time=None,
+        return_aux: bool = False,
     ) -> Tensor:
         """Do a full training forward pass and compute the loss (batch_size x num_steps x num_motors)"""
         if noise is None:
@@ -807,6 +1036,9 @@ class VLAFlowMatching(nn.Module):
         suffix_out = suffix_out.to(dtype=torch.float32)
         v_t = self.action_out_proj(suffix_out)
         losses = F.mse_loss(u_t, v_t, reduction="none")
+        if return_aux:
+            pred_actions = x_t - time_expanded * v_t
+            return losses, {"pred_actions": pred_actions}
         return losses
 
     def sample_actions(

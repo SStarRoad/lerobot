@@ -64,6 +64,12 @@ DEFAULT_MAX_WORKERS = 4
 POLICY_TYPE = "smolvla"
 OBS_CONTEXT_IMAGE = "observation.images.context"
 EXPECTED_OBSERVATION_KEYS = ("task", OBS_STATE, OBS_CONTEXT_IMAGE)
+DEFAULT_OBSERVATION_RENAME_MAP = {
+    "state": OBS_STATE,
+    "image": OBS_CONTEXT_IMAGE,
+    "context_image": OBS_CONTEXT_IMAGE,
+    "observation.image": OBS_CONTEXT_IMAGE,
+}
 
 MINIWALLE_MODEL_NAMES_15 = (
     "left_eyebrow",
@@ -145,6 +151,7 @@ class PreloadedSmolVLAPolicyServer(PolicyServer):
         self.policy_type = POLICY_TYPE
         self.policy = None
         self.lerobot_features = {}
+        self.rename_map: dict[str, str] = {}
         self.preprocessor: PolicyProcessorPipeline[dict[str, Any], dict[str, Any]] | None = None
         self.postprocessor: PolicyProcessorPipeline[PolicyAction, PolicyAction] | None = None
         self._inference_lock = threading.Lock()
@@ -267,6 +274,9 @@ class PreloadedSmolVLAPolicyServer(PolicyServer):
                 policy_specs.actions_per_chunk,
                 self.actions_per_chunk,
             )
+        self.rename_map = dict(policy_specs.rename_map or {})
+        if self.rename_map:
+            self.logger.info("Client observation rename_map=%s", self.rename_map)
         return services_pb2.Empty()
 
     def _obs_sanity_checks(self, obs: TimedObservation, previous_obs: TimedObservation) -> bool:
@@ -311,7 +321,7 @@ class PreloadedSmolVLAPolicyServer(PolicyServer):
 
         action_chunk = self._time_action_chunk(
             observation_t.get_timestamp(),
-            list(action_tensor),
+            [row.tolist() for row in action_tensor],
             observation_t.get_timestep(),
         )
         self.logger.info(
@@ -331,9 +341,14 @@ class PreloadedSmolVLAPolicyServer(PolicyServer):
         if not isinstance(raw_observation, dict):
             raise ValueError("TimedObservation.observation must be a dict.")
 
+        raw_keys = sorted(str(key) for key in raw_observation)
+        raw_observation = apply_observation_rename_map(raw_observation, self.rename_map)
         missing = [key for key in EXPECTED_OBSERVATION_KEYS if key not in raw_observation]
         if missing:
-            raise ValueError(f"observation is missing required keys: {missing}")
+            raise ValueError(
+                f"observation is missing required keys: {missing}; "
+                f"available keys before rename={raw_keys}; rename_map={self.rename_map}"
+            )
 
         observation: dict[str, Any] = {
             "task": str(raw_observation["task"]),
@@ -366,6 +381,16 @@ class PreloadedSmolVLAPolicyServer(PolicyServer):
                 raise ValueError(f"image feature {key!r} must be CHW, got {shape}")
             shapes[key] = shape
         return shapes
+
+
+def apply_observation_rename_map(raw_observation: dict[str, Any], rename_map: dict[str, str]) -> dict[str, Any]:
+    """应用客户端 rename_map 和少量通用调试 alias。"""
+
+    combined_map = {**DEFAULT_OBSERVATION_RENAME_MAP, **rename_map}
+    observation: dict[str, Any] = {}
+    for key, value in raw_observation.items():
+        observation[combined_map.get(str(key), str(key))] = value
+    return observation
 
 
 def coerce_state_tensor(value: Any, expected_dim: int) -> torch.Tensor:

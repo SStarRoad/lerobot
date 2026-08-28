@@ -54,3 +54,11 @@ pre-commit run --all-files                           # Lint + format (ruff, typo
 - **Optional dependencies**: many policies, envs, and robots are behind extras (e.g., `lerobot[aloha]`). New imports for optional packages must be guarded or lazy. See `pyproject.toml [project.optional-dependencies]`.
 - **Video decoding**: datasets can store observations as video files. `LeRobotDataset` handles frame extraction, but tests need ffmpeg installed.
 - **Prioritize use of `uv run`** to execute Python commands (not raw `python` or `pip`).
+
+## MiniWalle Local Development
+
+- All new MiniWalle-specific experiments and utility scripts belong under `walle/`.
+- Treat `vla_wa/` as a legacy, read-only compatibility area. Do not add new experiments or
+  scripts there, and do not delete or migrate its historical artifacts unless explicitly asked.
+- Read `walle/AGENTS.md` before creating or naming MiniWalle experiments, runs, datasets, or
+  scripts.

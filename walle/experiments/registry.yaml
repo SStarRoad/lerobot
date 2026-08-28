@@ -1,0 +1,16 @@
+schema_version: 1
+tracks:
+  MG:
+    name: Motion Generation
+    next_experiment: MG-E010
+  HV:
+    name: Harness VLA
+    next_experiment: HV-E001
+experiments:
+  - id: MG-E009
+    name: MG-E009_smolvla_walle-retarget-v001_baseline
+    track: MG
+    status: ready
+    config: motion_generation/MG-E009_smolvla_walle-retarget-v001_baseline/experiment.yaml
+    dataset_release: walle-retarget-v001
+    parent: null

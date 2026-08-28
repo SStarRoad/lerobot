@@ -1,0 +1,49 @@
+experiment:
+  name: miniwalle_smolvla_experiment5_denorm_smoothness_chunk100
+  output_dir: outputs/train/miniwalle_smolvla_experiment5_denorm_smoothness_chunk100
+
+dataset:
+  root: vla_wa/data/lerobot_dataset/miniwalle_dance_atomic_plus_instruction_aligned_v2
+  repo_id: local/miniwalle_dance_atomic_plus_instruction_aligned_v2
+  instruction_aligned_sampling: true
+
+policy:
+  policy_path: vla_wa/models/smolvla_base
+  vlm_path: vla_wa/models/SmolVLM2-500M-Video-Instruct
+  chunk_size: 100
+  n_action_steps: 100
+
+train:
+  device: cuda
+  batch_size: 8
+  steps: 100000
+  save_freq: 0
+  save_steps: [20000, 40000, 60000, 80000, 100000]
+  log_freq: 50
+  num_workers: 4
+  seed: 1000
+  overwrite: true
+
+loss:
+  action_velocity:
+    enabled: false
+    weight: 0.0
+    huber_delta: 2.0
+  action_denorm_velocity_cap:
+    enabled: true
+    weight: 1.0
+    max_speed_scale: 0.7
+  action_denorm_acceleration:
+    enabled: true
+    weight: 0.2
+    huber_delta: 2.0
+
+tracking:
+  backend: wandb
+  enabled: true
+  project: miniwalle-smolvla
+  entity: null
+  mode: online
+  name: miniwalle_smolvla_experiment5_denorm_smoothness_chunk100
+  tags: [experiment5, aligned-v2, denorm-smoothness]
+  log_model: false

@@ -1,0 +1,73 @@
+experiment:
+  name: miniwalle_smolvla_experiment8_exp7_15d_isaac_visual_60_20_20_bs4_unfreeze_vlm_5epoch
+  output_dir: outputs/train/miniwalle_smolvla_experiment8_exp7_15d_isaac_visual_60_20_20_bs4_unfreeze_vlm_5epoch
+
+dataset:
+  type: miniwalle_mixed_visual
+  repo_id: local/miniwalle_exp7_15d_plus_isaac_v1_v2_visual_mock_old
+  image_key: observation.images.context
+  image_shape: [3, 288, 512]
+  source_sampling: balanced
+  sources:
+    - name: exp7_15d_blackmock
+      root: vla_wa/data/lerobot_dataset/miniwalle_exp7_body_chassis_v1_blackmock
+      repo_id: local/miniwalle_exp7_body_chassis_v1_blackmock
+      mock_visual: true
+      instruction_aligned_sampling: true
+      weight: 3.0
+    - name: isaac_v1
+      root: vla_wa/data/lerobot_dataset/miniwalle_isaac_vla_v3_body_chassis_v1
+      repo_id: local/miniwalle_isaac_vla_v3_body_chassis_v1
+      mock_visual: false
+      weight: 1.0
+    - name: isaac_v2_bingtong
+      root: vla_wa/data/lerobot_dataset/miniwalle_isaac_vla_v3_body_chassis_v2
+      repo_id: local/miniwalle_isaac_vla_v3_body_chassis_v2
+      mock_visual: false
+      weight: 1.0
+
+policy:
+  policy_path: outputs/train/miniwalle_smolvla_experiment7_exp6_denorm_smoothness_chunk100/checkpoints/last/pretrained_model
+  vlm_path: vla_wa/models/SmolVLM2-500M-Video-Instruct
+  chunk_size: 100
+  n_action_steps: 100
+  train_expert_only: false
+  freeze_vision_encoder: false
+  train_state_proj: true
+  load_vlm_weights: true
+
+train:
+  device: cuda
+  batch_size: 4
+  epochs: 5
+  save_freq: 0
+  log_freq: 50
+  num_workers: 4
+  seed: 1000
+  lr: 1.0e-5
+  weight_decay: 1.0e-10
+  overwrite: true
+
+loss:
+  action_velocity:
+    enabled: false
+    weight: 0.0
+    huber_delta: 2.0
+  action_denorm_velocity_cap:
+    enabled: true
+    weight: 1.0
+    max_speed_scale: 0.7
+  action_denorm_acceleration:
+    enabled: true
+    weight: 0.2
+    huber_delta: 2.0
+
+tracking:
+  backend: wandb
+  enabled: true
+  project: miniwalle-smolvla
+  entity: null
+  mode: online
+  name: miniwalle_smolvla_experiment8_exp7_15d_isaac_visual_60_20_20_bs4_unfreeze_vlm_5epoch
+  tags: [experiment8, exp7-15d, isaac-v1-v2, visual, mock-old-visual, body-chassis-v1, source-60-20-20, bs4, unfreeze-vlm, five-epoch]
+  log_model: false

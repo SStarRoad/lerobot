@@ -462,6 +462,8 @@ def slug_task(task: str) -> str:
         "右手挥手": "wave_right",
         "跳舞": "dance",
         "跳一段舞": "dance",
+        "右臂打开左手朝前动作": "right_arm_open_left_hand_forward",
+        "头朝右上方看": "look_up_right",
     }
     if task in mapping:
         return mapping[task]

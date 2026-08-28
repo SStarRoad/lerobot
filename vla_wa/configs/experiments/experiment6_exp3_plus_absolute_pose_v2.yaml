@@ -1,0 +1,49 @@
+experiment:
+  name: miniwalle_smolvla_experiment6_exp3_plus_absolute_pose_v2_chunk100
+  output_dir: outputs/train/miniwalle_smolvla_experiment6_exp3_plus_absolute_pose_v2_chunk100
+
+dataset:
+  root: vla_wa/data/lerobot_dataset/miniwalle_dance_atomic_instruction_aligned_v2_plus_absolute_pose_v2
+  repo_id: local/miniwalle_dance_atomic_instruction_aligned_v2_plus_absolute_pose_v2
+  instruction_aligned_sampling: true
+
+policy:
+  policy_path: vla_wa/models/smolvla_base
+  vlm_path: vla_wa/models/SmolVLM2-500M-Video-Instruct
+  chunk_size: 100
+  n_action_steps: 100
+
+train:
+  device: cuda
+  batch_size: 8
+  steps: 150000
+  save_freq: 0
+  save_steps: [30000, 60000, 90000, 120000, 150000]
+  log_freq: 50
+  num_workers: 4
+  seed: 1000
+  overwrite: true
+
+loss:
+  action_velocity:
+    enabled: false
+    weight: 0.0
+    huber_delta: 2.0
+  action_denorm_velocity_cap:
+    enabled: false
+    weight: 0.0
+    max_speed_scale: 0.7
+  action_denorm_acceleration:
+    enabled: false
+    weight: 0.0
+    huber_delta: 2.0
+
+tracking:
+  backend: wandb
+  enabled: true
+  project: miniwalle-smolvla
+  entity: null
+  mode: online
+  name: miniwalle_smolvla_experiment6_exp3_plus_absolute_pose_v2_chunk100
+  tags: [experiment6, aligned-v2, absolute-pose-v2, data-scale]
+  log_model: false
